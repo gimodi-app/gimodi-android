@@ -31,9 +31,9 @@ if [ ! -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
 fi
 
 echo "==> Installing SDK packages"
-yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" --licenses >/dev/null
-"$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_DIR" \
-  "platform-tools" "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS"
+# sdkmanager is deprecated; the Android CLI uses slash-separated package names.
+"$SDK_DIR/cmdline-tools/latest/bin/android" --no-metrics sdk --sdk="$SDK_DIR" install \
+  platform-tools "platforms/$PLATFORM" "build-tools/$BUILD_TOOLS"
 
 echo
 echo "Done. Add to your shell profile:"
