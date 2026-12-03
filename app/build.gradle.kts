@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -20,8 +22,26 @@ android {
         versionName = "0.1.0"
     }
 
+    // Release signing comes from a properties file outside the repo
+    // (GIMODI_SIGNING_PROPERTIES or ~/.config/gimodi-android/signing.properties).
+    val signingFile = file(
+        System.getenv("GIMODI_SIGNING_PROPERTIES") ?: "${System.getProperty("user.home")}/.config/gimodi-android/signing.properties",
+    )
+    val releaseSigning = if (signingFile.exists()) {
+        val props = Properties().apply { signingFile.inputStream().use { load(it) } }
+        signingConfigs.create("release") {
+            storeFile = file(props.getProperty("storeFile"))
+            storePassword = props.getProperty("storePassword")
+            keyAlias = props.getProperty("keyAlias")
+            keyPassword = props.getProperty("keyPassword")
+        }
+    } else {
+        null
+    }
+
     buildTypes {
         release {
+            signingConfig = releaseSigning
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
