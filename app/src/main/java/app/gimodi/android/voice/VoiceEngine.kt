@@ -47,6 +47,8 @@ import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.SoftwareVideoDecoderFactory
+import org.webrtc.SoftwareVideoEncoderFactory
 import org.webrtc.audio.JavaAudioDeviceModule
 
 data class VoiceState(
@@ -105,7 +107,13 @@ class VoiceEngine(private val context: Context, private val session: ServerSessi
             val routerCaps = session.request("voice:get-rtp-capabilities").data.obj("rtpCapabilities")
                 ?: error("Keine RTP-Fähigkeiten vom Server")
             val device = Device(factory!!).also { device = it }
-            device.load(routerCaps.toString(), null)
+            val audioCaps = audioOnly(routerCaps)
+            try {
+                device.load(audioCaps.toString(), null)
+            } catch (e: Exception) {
+                Log.w(TAG, "Device.load rejected router RTP capabilities: $routerCaps")
+                throw e
+            }
             session.request("voice:rtp-capabilities", jsonOf("rtpCapabilities" to GimodiJson.parseToJsonElement(device.rtpCapabilities)))
 
             val send = session.request("voice:create-transport", jsonOf("direction" to "send")).data
@@ -184,7 +192,13 @@ class VoiceEngine(private val context: Context, private val session: ServerSessi
             .setSamplesReadyCallback { samples -> onLocalSamples(samples.data) }
             .createAudioDeviceModule()
         audioDeviceModule = adm
-        factory = PeerConnectionFactory.builder().setAudioDeviceModule(adm).createPeerConnectionFactory()
+        // libmediasoupclient always probes audio and video when loading the device; without video
+        // codec factories the generated SDP has an empty m=video section and Device.load() fails.
+        factory = PeerConnectionFactory.builder()
+            .setAudioDeviceModule(adm)
+            .setVideoEncoderFactory(SoftwareVideoEncoderFactory())
+            .setVideoDecoderFactory(SoftwareVideoDecoderFactory())
+            .createPeerConnectionFactory()
     }
 
     // ------------------------------------------------------------ microphone
@@ -426,6 +440,21 @@ class VoiceEngine(private val context: Context, private val session: ServerSessi
                 delay(STATS_INTERVAL_MS)
             }
         }
+    }
+
+    /**
+     * Reduces the router capabilities to audio. The client only sends and receives voice; with video
+     * codecs, libmediasoupclient's RTX handling fails on some devices ("type_error.305"), and the
+     * server then also skips creating video consumers for this client.
+     */
+    private fun audioOnly(caps: JsonObject): JsonObject {
+        fun JsonElement.isAudio() = ((this as? JsonObject)?.get("kind") as? JsonPrimitive)?.content == "audio"
+        return JsonObject(
+            caps + mapOf(
+                "codecs" to JsonArray((caps["codecs"] as? JsonArray).orEmpty().filter { it.isAudio() }),
+                "headerExtensions" to JsonArray((caps["headerExtensions"] as? JsonArray).orEmpty().filter { it.isAudio() }),
+            ),
+        )
     }
 
     /** Finds the audioLevel of an inbound-rtp entry in a WebRTC stats report of unknown shape. */

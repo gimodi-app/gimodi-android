@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -257,7 +258,7 @@ fun ServerScreen(serverId: String, onBack: () -> Unit, onAdmin: () -> Unit, onEd
                 }
             },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding)) {
+            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 when {
                     failure != null -> FailureView(failure, session, onEditServer = { onEditServer(serverId) }, onBack = onBack)
                     state.status != ConnectionStatus.Connected && state.clientId == null -> Column(

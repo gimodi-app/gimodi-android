@@ -17,7 +17,9 @@ import app.gimodi.android.R
 import app.gimodi.android.session.SessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -25,13 +27,44 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** Keeps the process alive during a voice session and offers mute/deafen/leave in the notification. */
+/**
+ * Keeps the process alive during a voice session and offers mute/deafen/leave in the notification.
+ *
+ * The service always calls startForeground() first and only ever stops itself: stopping a service
+ * started with startForegroundService() before it reached startForeground() crashes the app.
+ */
 class VoiceService : Service() {
     private val sessions: SessionManager get() = (application as GimodiApplication).sessions
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun onCreate() {
+        super.onCreate()
+        enterForeground()
+        scope.launch {
+            sessions.active.flatMapLatest { session ->
+                if (session == null) flowOf(null)
+                else combine(session.voice.state, session.state) { voice, state -> if (voice.active) Triple(state.currentChannel?.name, voice.muted, voice.deafened) else null }
+            }.distinctUntilChanged().collect { info ->
+                if (info == null) {
+                    ServiceCompat.stopForeground(this@VoiceService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                } else {
+                    enterForeground()
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        enterForeground()
         val session = sessions.active.value
         when (intent?.action) {
             ACTION_TOGGLE_MUTE -> session?.voice?.let { it.setMuted(!it.state.value.muted) }
@@ -40,6 +73,11 @@ class VoiceService : Service() {
                 (application as GimodiApplication).appScope.launch { runCatching { s.leaveChannel() } }
             }
         }
+        return START_NOT_STICKY
+    }
+
+    private fun enterForeground() {
+        val session = sessions.active.value
         val state = session?.voice?.state?.value
         val channelName = session?.state?.value?.currentChannel?.name ?: "Sprachkanal"
         val serverName = session?.state?.value?.serverName ?: "Gimodi"
@@ -68,8 +106,12 @@ class VoiceService : Service() {
             if (micGranted) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
             else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         } else 0
-        ServiceCompat.startForeground(this, Notifications.ID_VOICE, notification, type)
-        return START_NOT_STICKY
+        try {
+            ServiceCompat.startForeground(this, Notifications.ID_VOICE, notification, type)
+        } catch (e: Exception) {
+            // e.g. microphone type not allowed right now: fall back to playback only.
+            ServiceCompat.startForeground(this, Notifications.ID_VOICE, notification, if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0)
+        }
     }
 
     private fun actionIntent(action: String) = android.app.PendingIntent.getService(
@@ -83,30 +125,19 @@ class VoiceService : Service() {
         const val ACTION_TOGGLE_MUTE = "app.gimodi.android.TOGGLE_MUTE"
         const val ACTION_TOGGLE_DEAFEN = "app.gimodi.android.TOGGLE_DEAFEN"
         const val ACTION_LEAVE = "app.gimodi.android.LEAVE"
-        const val ACTION_REFRESH = "app.gimodi.android.REFRESH"
     }
 }
 
-/** Starts, refreshes and stops [VoiceService] following the active session's voice state. */
+/** Starts [VoiceService] when a voice session becomes active; the service stops itself afterwards. */
 class VoiceServiceController(private val context: Context, private val sessions: SessionManager, private val scope: CoroutineScope) {
-    private var job: Job? = null
-
     @OptIn(ExperimentalCoroutinesApi::class)
     fun start() {
-        job = scope.launch {
-            sessions.active.flatMapLatest { session ->
-                if (session == null) flowOf(null)
-                else combine(session.voice.state, session.state) { voice, state ->
-                    if (!voice.active) null else Triple(state.currentChannel?.name, voice.muted, voice.deafened)
+        scope.launch {
+            sessions.active.flatMapLatest { session -> session?.voice?.state?.map { it.active } ?: flowOf(false) }
+                .distinctUntilChanged()
+                .collect { active ->
+                    if (active) runCatching { ContextCompat.startForegroundService(context, Intent(context, VoiceService::class.java)) }
                 }
-            }.map { it }.distinctUntilChanged().collect { info ->
-                val intent = Intent(context, VoiceService::class.java)
-                if (info == null) {
-                    context.stopService(intent)
-                } else {
-                    runCatching { ContextCompat.startForegroundService(context, intent.setAction(VoiceService.ACTION_REFRESH)) }
-                }
-            }
         }
     }
 }
