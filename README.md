@@ -29,6 +29,26 @@ export JAVA_HOME=$HOME/.local/jdk-21 ANDROID_HOME=$HOME/Android/Sdk
 
 Gradle is capped at 2 GB heap (`gradle.properties`), Kotlin compiles in-process.
 
+Release builds are signed with the keystore described by `GIMODI_SIGNING_PROPERTIES` or
+`~/.config/gimodi-android/signing.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`).
+Without it the release APK is unsigned.
+
+## Releases
+
+GitHub Actions (`.github/workflows/release.yml`) builds a signed APK and publishes a GitHub release with it
+when a version tag is pushed. The tag must match `versionName` in `app/build.gradle.kts`:
+
+```bash
+# bump versionCode and versionName in app/build.gradle.kts first
+git commit -am "chore: bump version to 0.2.0"
+git tag v0.2.0
+git push origin main v0.2.0
+```
+
+A tag with a suffix such as `v0.2.0-beta.1` becomes a prerelease. Pushing a `ci/**` branch builds without
+releasing. The workflow needs these repository secrets: `ANDROID_KEYSTORE_BASE64` (the keystore, base64),
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`.
+
 ## Docs
 
 - [docs/protocol.md](docs/protocol.md) – WebSocket protocol reference
